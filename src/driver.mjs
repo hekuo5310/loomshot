@@ -109,7 +109,14 @@ const SURFACE_STEPS = {
       ? "Seamless join: in the Scene Builder, select the previous clip and use Extend with `prompt` — Flow continues from its final second, frame-aligned. (Alternative: Video → Frames, set the attached image as the start frame.)"
       : "Generate the first clip with Video → Text to Video (Veo 3.1), then add it to a Scene in the Scene Builder; later clips join it with Extend.",
     "Paste `prompt` verbatim; model Veo 3.1, aspect from `settings`, clip length closest to `settings.durationSeconds`.",
-    "Download THIS clip's MP4 on its own (each scene clip downloads separately), not the whole scene.",
+    // Verified live 2026-12-08: Extend hops are +4s (Omni), scene
+    // downloads are CUMULATIVE renders (0..8s, 0..12s, 0..16s), not
+    // standalone extension files, and the scene editor refuses to
+    // edit scenes over 15s. submitClip's duration tolerance handles
+    // the cumulative file; stitching uses the storyboard's clips, so
+    // for seamless scenes download the longest cumulative render and
+    // treat the scene as one clip.
+    "Download the scene render from the latest extension record — Flow downloads are cumulative (each includes everything up to that point), there is no standalone extension file.",
     `Save the download as inbox/${task.saveAs} (or run: loomshot submit ${task.clipId} <downloaded-file>).`,
     "If Flow shows a sign-in, verification, or credit/quota wall, STOP and report it; never work around it.",
   ],
