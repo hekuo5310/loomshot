@@ -1,0 +1,14 @@
+node_modules/
+
+# LoomShot working projects (generated media is large; keep it out of git)
+projects/
+*.mp4
+*.mov
+*.webm
+*.png
+*.jpg
+!docs/*.png
+
+# OS / editor
+.DS_Store
+*.log

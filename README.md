@@ -1,0 +1,101 @@
+# LoomShot
+
+**Weave Gemini-generated shots into long-form video.** 输入一段提示词，输出 5 分钟到 10 小时以上的长视频：LoomShot 把目标时长拆成分镜，由操作者（真人或带浏览器的 AI agent）在 Gemini 网页端逐段生成图片/视频，再自动校验、按章拼接成片。全程可中断、可续跑。
+
+[![License: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-blue.svg)](LICENSE)
+![Node](https://img.shields.io/badge/node-%3E%3D20-green)
+
+## 为什么需要它
+
+Gemini 网页端单次只能生成几秒钟的视频（Veo 为 4/6/8 秒，现行模型约 3–10 秒）。做长片唯一的办法是生成成百上千个短片段再拼起来——难点不在拼接，而在：
+
+- **规划**：4500 个片段（10 小时）不能靠手记；
+- **一致性**：角色、场景、风格不能越拼越漂；
+- **续跑**：额度耗尽、关机、生成失败都不能推倒重来；
+- **质检**：下错文件、时长不对的片段不能混进成片。
+
+LoomShot 就是为这四件事写的：零依赖的 Node.js CLI + ffmpeg。
+
+## 工作原理
+
+```
+总提示词 + 目标时长
+      │
+      ▼
+ 分镜规划 planner ──► storyboard.json（每段：提示词/时长/状态）
+      │
+      ▼
+ 参考图先行（角色定妆图、场景图存入 assets/，全程复用）
+      │
+      ▼
+ 逐段生成 driver ──► `loomshot next` 给出一段的完整任务：
+      │                提示词原文 + 要附的首帧/参考图 + 网页设置
+      │                操作者在 Gemini 网页端生成、下载
+      ▼
+ 提交校验 submit ──► ffprobe 核对时长/分辨率 → 存入 clips/
+      │                并抽出尾帧，作为下一段的首帧（首尾相接）
+      ▼
+ 按章拼接 stitch ──► 统一编码 → 每 10 分钟一章无损合并
+                     → 各章合并成片 → 可选混入音乐/旁白音轨
+```
+
+## 快速开始
+
+需要 Node.js ≥ 20 和 ffmpeg ≥ 5 在 PATH 中。
+
+```bash
+# 1. 建项目：5 分钟，单一提示词
+node src/cli.mjs init ./projects/lighthouse \
+  --title "灯塔的一天" \
+  --prompt "A lighthouse on a rocky coast, waves, changing light" \
+  --style "cinematic, warm colour grade, anamorphic" \
+  --duration 5m --clip 8 --aspect 16:9
+
+# 2. 看下一段的生成任务（操作者照着在 Gemini 网页端生成）
+node src/cli.mjs next ./projects/lighthouse
+
+# 3. 把下载好的片段提交（自动校验 + 抽尾帧）
+node src/cli.mjs submit ./projects/lighthouse clip_0001 ~/Downloads/gemini-clip.mp4
+
+# 4. 随时看进度；全部完成后拼接
+node src/cli.mjs status ./projects/lighthouse
+node src/cli.mjs stitch ./projects/lighthouse --music ./bgm.mp3
+```
+
+多场景长片用 `--scenes scenes.json` 代替 `--prompt`，格式见 [examples/scenes.example.json](examples/scenes.example.json)，各场景时长之和必须等于总时长。
+
+## 规模参考（按 8 秒/段）
+
+| 目标时长 | 片段数 | 建议 |
+|---|---|---|
+| 5 分钟 | 38 | 单次会话可完成 |
+| 30 分钟 | 225 | 全自动队列跑批 |
+| 1 小时 | 450 | 注意账号每日生成额度 |
+| 10 小时 | 4500 | 分章生产、跨多日续跑，逐章交付 |
+
+瓶颈是 Gemini 账号的生成额度与耗时，不是拼接。设计细节见 [docs/DESIGN.md](docs/DESIGN.md)。
+
+## 设计原则
+
+- **确定性**：同一配置永远生成同一份分镜表，可审计、可复现。
+- **单一事实来源**：`storyboard.json` 记录每段状态，原子写入，中断不丢进度。
+- **不写死网页 UI**：Gemini 网页没有自动化 API 且界面常变，driver 用「任务协议」与操作者协作（见 docs/DESIGN.md），登录与验证码永远由账号持有人完成，工具不绕过任何验证。
+- **坏段只重做一段**：校验不过的片段标记 failed，`next` 会重新给出，绝不整片重来。
+
+## 测试
+
+```bash
+npm test   # 单元测试 + 端到端集成测试（本地模拟生成 -> 拼接 -> 校验成片）
+```
+
+## 路线图
+
+- [x] v0.1 分镜规划、任务协议驱动、校验提交、分章拼接、音乐/旁白混音
+- [ ] QC 接触表（每段抽帧拼图供快速抽查）与黑帧自动检测
+- [ ] 字幕轨（按分镜旁白文本生成 SRT 并烧录/封装）
+- [ ] Playwright 驱动（在 UI 稳定性可接受时作为可选 driver）
+- [ ] 多账号额度排期表
+
+## 许可证
+
+[Mozilla Public License 2.0](LICENSE)

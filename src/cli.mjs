@@ -1,0 +1,150 @@
+#!/usr/bin/env node
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+/**
+ * LoomShot CLI — weave Gemini-generated shots into long-form video.
+ *
+ *   loomshot init   <dir> --prompt "..." --duration 300 [options]
+ *   loomshot plan   <dir>                     (re)build the storyboard
+ *   loomshot next   <dir>                     print + save the next generation task
+ *   loomshot submit <dir> <clipId> <file>     accept a downloaded clip
+ *   loomshot fail   <dir> <clipId> <reason>   mark a clip failed (will be retried by `next`)
+ *   loomshot status <dir>                     progress report
+ *   loomshot stitch <dir> [--music f] [--narration f]
+ *
+ * Durations accept seconds (300), minutes (5m) or hours (2h, 10h).
+ */
+
+import path from "node:path";
+import { initProject, loadProject, saveStoryboard, progress, getClip } from "./manifest.mjs";
+import { planStoryboard, planChapters } from "./planner.mjs";
+import { nextTask, completeTask, failTask } from "./driver.mjs";
+import { stitch } from "./stitch.mjs";
+
+export function parseDuration(value) {
+  const m = /^(\d+(?:\.\d+)?)(s|m|h)?$/.exec(String(value).trim());
+  if (!m) throw new Error(`Bad duration: ${value} (use 300, 5m or 2h)`);
+  const n = Number(m[1]);
+  return Math.round(m[2] === "h" ? n * 3600 : m[2] === "m" ? n * 60 : n);
+}
+
+function parseArgs(argv) {
+  const positional = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith("--")) flags[a.slice(2)] = argv[++i];
+    else positional.push(a);
+  }
+  return { positional, flags };
+}
+
+async function cmdInit(dir, flags) {
+  if (!flags.prompt && !flags.scenes) throw new Error("init needs --prompt \"...\" or --scenes <file.json>");
+  const config = {
+    title: flags.title ?? "Untitled LoomShot film",
+    slug: flags.slug ?? "film",
+    prompt: flags.prompt ?? null,
+    scenes: flags.scenes ? JSON.parse(await (await import("node:fs/promises")).readFile(flags.scenes, "utf8")) : null,
+    duration: parseDuration(flags.duration ?? "5m"),
+    clipDuration: Number(flags.clip ?? 8),
+    clipDurations: flags["clip-lengths"] ? flags["clip-lengths"].split(",").map(Number) : [4, 6, 8],
+    snapDurations: flags["no-snap"] ? false : true,
+    aspect: flags.aspect ?? "16:9",
+    resolution: flags.resolution ?? "1080p",
+    fps: Number(flags.fps ?? 24),
+    chapterSeconds: parseDuration(flags.chapter ?? "10m"),
+    style: flags.style ?? "",
+    negativePrompt: flags.negative ?? "",
+    references: [],
+  };
+  await initProject(dir, config);
+  const storyboard = planStoryboard(config);
+  await saveStoryboard(dir, storyboard);
+  const p = progress(storyboard);
+  console.log(`Project created in ${dir}`);
+  console.log(`Target ${config.duration}s -> ${p.total} clips (${storyboard.totalDuration}s planned), ${planChapters(storyboard, config.chapterSeconds).length} chapter(s).`);
+  console.log("Next: generate reference images into assets/ if needed, then run `loomshot next`.");
+}
+
+async function cmdPlan(dir) {
+  const project = await loadProject(dir);
+  project.storyboard = planStoryboard(project.config);
+  await saveStoryboard(dir, project.storyboard);
+  console.log(`Storyboard rebuilt: ${project.storyboard.clips.length} clips, ${project.storyboard.totalDuration}s.`);
+}
+
+async function cmdNext(dir) {
+  const project = await loadProject(dir);
+  if (!project.storyboard) throw new Error("No storyboard yet: run `loomshot plan` first.");
+  const task = await nextTask(project);
+  if (!task) {
+    console.log("All clips are done. Run `loomshot stitch`.");
+    return;
+  }
+  console.log(JSON.stringify(task, null, 2));
+}
+
+async function cmdSubmit(dir, clipId, file) {
+  const project = await loadProject(dir);
+  const { info } = await completeTask(project, clipId, path.resolve(file));
+  const p = progress(project.storyboard);
+  console.log(`Accepted ${clipId} (${info.duration.toFixed(2)}s, ${info.width}x${info.height}). Progress: ${p.done}/${p.total} clips, ${p.doneSeconds}/${p.totalSeconds}s.`);
+}
+
+async function cmdFail(dir, clipId, reason) {
+  const project = await loadProject(dir);
+  await failTask(project, clipId, reason ?? "unspecified");
+  console.log(`${clipId} marked failed; it will be offered again by \`loomshot next\`.`);
+}
+
+async function cmdStatus(dir) {
+  const project = await loadProject(dir);
+  if (!project.storyboard) throw new Error("No storyboard yet: run `loomshot plan` first.");
+  const p = progress(project.storyboard);
+  console.log(`${project.config.title}: ${p.done}/${p.total} clips done (${p.doneSeconds}/${p.totalSeconds}s), ${p.pending} pending, ${p.in_progress} in progress, ${p.failed} failed.`);
+  const failed = project.storyboard.clips.filter((c) => c.status === "failed");
+  for (const c of failed.slice(0, 10)) console.log(`  failed ${c.id}: ${c.error}`);
+}
+
+async function cmdStitch(dir, flags) {
+  const project = await loadProject(dir);
+  const result = await stitch(project, {
+    music: flags.music ? path.resolve(flags.music) : undefined,
+    narration: flags.narration ? path.resolve(flags.narration) : undefined,
+    musicVolume: flags["music-volume"] ? Number(flags["music-volume"]) : undefined,
+    force: Boolean(flags.force),
+  });
+  console.log(`Film written: ${result.finalPath}`);
+  console.log(`Duration ${result.duration.toFixed(1)}s, ${result.width}x${result.height}, ${result.chapters} chapter(s).`);
+}
+
+const USAGE = `LoomShot — weave Gemini-generated shots into long-form video.
+Usage: loomshot <init|plan|next|submit|fail|status|stitch> <project-dir> [args]`;
+
+export async function main(argv = process.argv.slice(2)) {
+  const [command, ...rest] = argv;
+  const { positional, flags } = parseArgs(rest);
+  const dir = positional[0] ? path.resolve(positional[0]) : null;
+  switch (command) {
+    case "init": return cmdInit(dir, flags);
+    case "plan": return cmdPlan(dir);
+    case "next": return cmdNext(dir);
+    case "submit": return cmdSubmit(dir, positional[1], positional[2]);
+    case "fail": return cmdFail(dir, positional[1], positional[2]);
+    case "status": return cmdStatus(dir);
+    case "stitch": return cmdStitch(dir, flags);
+    default:
+      console.log(USAGE);
+      if (command && command !== "help") process.exitCode = 1;
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    console.error(`Error: ${err.message}`);
+    process.exit(1);
+  });
+}
