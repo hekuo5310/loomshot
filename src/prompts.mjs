@@ -38,9 +38,16 @@ export function buildClipPrompt(config, clip) {
   parts.push(clip.prompt);
   parts.push(beatFor(clip.position).guidance);
   if (clip.index > 0) {
+    // The Gemini web app's video tool does not accept image input
+    // (verified 2026-12-08), so projects on that surface set
+    // config.framesToVideo = false and continuity is described in
+    // words instead of referencing an attachment that is not there.
     parts.push(
-      "Continuity: begin exactly from the attached first frame — same subject, same outfit, " +
-        "same environment, same lighting and colour grade. No jump cuts, no scene change at the start."
+      config.framesToVideo === false
+        ? "Continuity: continue the same scene as the previous clip — same subject, same design, " +
+            "same environment, same lighting and colour grade. No scene change."
+        : "Continuity: begin exactly from the attached first frame — same subject, same outfit, " +
+            "same environment, same lighting and colour grade. No jump cuts, no scene change at the start."
     );
   }
   if (clip.references?.length) {

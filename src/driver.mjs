@@ -114,7 +114,10 @@ export function buildTask(project, clip, surface = "gemini-web") {
     kind: clip.index === 0 && clip.references?.length ? "references-to-video" : clip.index === 0 ? "text-to-video" : "frames-to-video",
     prompt: buildClipPrompt(config, clip),
     attach: {
-      firstFrame: clip.firstFrame ? path.join(project.dir, clip.firstFrame) : null,
+      // Surfaces whose video tool takes no image input (Gemini web app)
+      // set framesToVideo=false: don't ask the operator to upload a
+      // frame the tool will silently drop.
+      firstFrame: clip.firstFrame && config.framesToVideo !== false ? path.join(project.dir, clip.firstFrame) : null,
       references: (clip.references ?? []).map((r) => path.join(project.dir, "assets", r)),
     },
     settings: { aspect: config.aspect, durationSeconds: clip.duration, surface },

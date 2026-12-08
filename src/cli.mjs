@@ -58,8 +58,12 @@ async function cmdInit(dir, flags) {
     prompt: flags.prompt ?? null,
     scenes: flags.scenes ? JSON.parse(await (await import("node:fs/promises")).readFile(flags.scenes, "utf8")) : null,
     duration: parseDuration(flags.duration ?? "5m"),
-    clipDuration: Number(flags.clip ?? 8),
-    clipDurations: flags["clip-lengths"] ? flags["clip-lengths"].split(",").map(Number) : [4, 6, 8],
+    // The Gemini web app currently generates fixed 10s clips (Omni,
+    // verified 2026-12-08); Veo-era surfaces offered 4/6/8s. Override
+    // with --clip / --clip-lengths when your surface differs.
+    clipDuration: Number(flags.clip ?? 10),
+    clipDurations: flags["clip-lengths"] ? flags["clip-lengths"].split(",").map(Number) : [10],
+    framesToVideo: flags["no-frames"] ? false : true,
     snapDurations: flags["no-snap"] ? false : true,
     aspect: flags.aspect ?? "16:9",
     resolution: flags.resolution ?? "1080p",
