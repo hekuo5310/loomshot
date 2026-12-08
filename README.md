@@ -51,8 +51,10 @@ node src/cli.mjs init ./projects/lighthouse \
   --style "cinematic, warm colour grade, anamorphic" \
   --duration 5m --clip 8 --aspect 16:9
 
-# 2. 看下一段的生成任务（操作者照着在 Gemini 网页端生成）
+# 2. 看下一段的生成任务（默认网页版；操作者照着在 Gemini 网页端生成）
 node src/cli.mjs next ./projects/lighthouse
+#    反重力（Antigravity）可同时领任务并行生成：
+node src/cli.mjs next ./projects/lighthouse --surface antigravity
 
 # 3. 把下载好的片段提交（自动校验 + 抽尾帧）
 node src/cli.mjs submit ./projects/lighthouse clip_0001 ~/Downloads/gemini-clip.mp4
@@ -63,6 +65,16 @@ node src/cli.mjs stitch ./projects/lighthouse --music ./bgm.mp3
 ```
 
 多场景长片用 `--scenes scenes.json` 代替 `--prompt`，格式见 [examples/scenes.example.json](examples/scenes.example.json)，各场景时长之和必须等于总时长。
+
+## 双通道：网页版 + 反重力（Antigravity）
+
+两个生成通道可以**同时使用，网页版优先**：
+
+- **租约调度**：`next` 把片段租给一个通道，租约写进 `storyboard.json`，两个通道永远不会领到同一段；
+- **优先规则**：网页版空闲时，反重力的 `next` 会被暂缓（deferred），任务先给网页版；网页版忙着（已持有租约）时，反重力立即领下一段并行生成；
+- **接管**：网页版撞到额度墙/登录墙时 `loomshot block <项目> gemini-web "原因"`，它的租约自动释放，反重力全面接管；恢复后 `unblock` 即可；
+- **租约过期**：通道崩溃或关机超过 30 分钟（`--lease-minutes` 可调）未提交，片段自动回到待办，不会锁死；
+- `status` 会分别报告每个通道的在租片段与已产出片段数，成片里每段都记录了实际由哪个通道生成（`producedBy`）。
 
 ## 规模参考（按 8 秒/段）
 
@@ -91,6 +103,7 @@ npm test   # 单元测试 + 端到端集成测试（本地模拟生成 -> 拼接
 ## 路线图
 
 - [x] v0.1 分镜规划、任务协议驱动、校验提交、分章拼接、音乐/旁白混音
+- [x] v0.2 双通道调度：Gemini 网页版（优先）+ Antigravity 并行租约、阻塞接管、租约过期回收
 - [ ] QC 接触表（每段抽帧拼图供快速抽查）与黑帧自动检测
 - [ ] 字幕轨（按分镜旁白文本生成 SRT 并烧录/封装）
 - [ ] Playwright 驱动（在 UI 稳定性可接受时作为可选 driver）

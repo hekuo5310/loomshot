@@ -52,6 +52,18 @@ completeTask(clipId, file) → ffprobe 校验 → clips/ → 抽尾帧 → 状�
 
 任何能操作浏览器的执行者（人、Muse、Playwright 脚本）都能实现协议的消费端；协议不变，消费端可换。这是把「网页会变」隔离在系统之外的关键决策。
 
+### 5.1 双通道调度（v0.2）
+
+支持两个生成通道同时工作：`gemini-web`（Gemini 网页版，**优先**）与 `antigravity`（Google Antigravity 的 agent）。调度规则由 `driver.nextTask(project, { surface })` 强制执行：
+
+- **租约**：领任务即写入租约（clip.surface + leasedAt），两通道不会领到同一段；任务文件按通道生成各自的操作步骤（网页版是手动生成下载流程，反重力是给其 agent 的指令流程）。
+- **优先**：高优先级通道「未阻塞且空闲」时，低优先级通道的请求返回 `deferred`，不发任务；高优先级通道一旦忙碌（持有租约），低优先级通道立即领下一段并行工作。
+- **接管**：`blockSurface` 标记某通道阻塞（额度/登录墙），同时释放它持有的全部租约，另一通道全面接管；`unblockSurface` 恢复。
+- **过期回收**：租约超过 `leaseMinutes`（默认 30）未提交即自动失效，片段回到 pending，防止崩溃的工人锁死进度。
+- **可审计**：每段验收时记录 `producedBy`，成片可追溯每段出自哪个通道。
+
+通道优先级由 `config.surfaces` 数组顺序定义，默认 `["gemini-web", "antigravity"]`；新增通道只需在 `SURFACES` 与 `SURFACE_STEPS` 中登记并列入该数组。
+
 状态机：`pending → in_progress → done`；校验失败或操作者报错 → `failed`，`next` 会重新给出（`attempts` 计数）。额度耗尽时操作者只需停下，状态已落盘，次日继续。
 
 ## 6. 音频策略

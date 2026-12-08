@@ -8,10 +8,15 @@
  *
  *   loomshot init   <dir> --prompt "..." --duration 300 [options]
  *   loomshot plan   <dir>                     (re)build the storyboard
- *   loomshot next   <dir>                     print + save the next generation task
+ *   loomshot next   <dir> [--surface gemini-web|antigravity]
+ *                                             lease the next task (web preferred,
+ *                                             Antigravity in parallel / on takeover)
  *   loomshot submit <dir> <clipId> <file>     accept a downloaded clip
  *   loomshot fail   <dir> <clipId> <reason>   mark a clip failed (will be retried by `next`)
- *   loomshot status <dir>                     progress report
+ *   loomshot block  <dir> <surface> [reason]  mark a surface blocked (quota/sign-in wall),
+ *                                             releasing its leases to the other surface
+ *   loomshot unblock <dir> <surface>          clear a block
+ *   loomshot status <dir>                     progress report (incl. per-surface leases)
  *   loomshot stitch <dir> [--music f] [--narration f]
  *
  * Durations accept seconds (300), minutes (5m) or hours (2h, 10h).
@@ -20,7 +25,7 @@
 import path from "node:path";
 import { initProject, loadProject, saveStoryboard, progress, getClip } from "./manifest.mjs";
 import { planStoryboard, planChapters } from "./planner.mjs";
-import { nextTask, completeTask, failTask } from "./driver.mjs";
+import { nextTask, completeTask, failTask, blockSurface, unblockSurface, surfaceOrder, isBlocked, expireStaleLeases } from "./driver.mjs";
 import { stitch } from "./stitch.mjs";
 
 export function parseDuration(value) {
@@ -59,6 +64,12 @@ async function cmdInit(dir, flags) {
     style: flags.style ?? "",
     negativePrompt: flags.negative ?? "",
     references: [],
+    // Generation surfaces in priority order: the Gemini web app is
+    // preferred; Antigravity works in parallel and takes over when
+    // the web surface is busy or blocked. --surfaces antigravity
+    // restricts the project to a single surface.
+    surfaces: flags.surfaces ? flags.surfaces.split(",").map((s) => s.trim()) : ["gemini-web", "antigravity"],
+    leaseMinutes: Number(flags["lease-minutes"] ?? 30),
   };
   await initProject(dir, config);
   const storyboard = planStoryboard(config);
@@ -76,15 +87,33 @@ async function cmdPlan(dir) {
   console.log(`Storyboard rebuilt: ${project.storyboard.clips.length} clips, ${project.storyboard.totalDuration}s.`);
 }
 
-async function cmdNext(dir) {
+async function cmdNext(dir, flags) {
   const project = await loadProject(dir);
   if (!project.storyboard) throw new Error("No storyboard yet: run `loomshot plan` first.");
-  const task = await nextTask(project);
+  const surface = flags.surface ?? "gemini-web";
+  const task = await nextTask(project, { surface });
   if (!task) {
     console.log("All clips are done. Run `loomshot stitch`.");
     return;
   }
+  if (task.deferred) {
+    console.log(JSON.stringify(task, null, 2));
+    return;
+  }
   console.log(JSON.stringify(task, null, 2));
+}
+
+async function cmdBlock(dir, surface, reason, unblock = false) {
+  const project = await loadProject(dir);
+  if (!project.storyboard) throw new Error("No storyboard yet: run `loomshot plan` first.");
+  if (!surface) throw new Error("Usage: loomshot block <dir> <surface> [reason] / loomshot unblock <dir> <surface>");
+  if (unblock) {
+    await unblockSurface(project, surface);
+    console.log(`${surface} unblocked.`);
+  } else {
+    await blockSurface(project, surface, reason ?? "unspecified");
+    console.log(`${surface} blocked (${reason ?? "unspecified"}); its leases were released to the other surface.`);
+  }
 }
 
 async function cmdSubmit(dir, clipId, file) {
@@ -103,8 +132,14 @@ async function cmdFail(dir, clipId, reason) {
 async function cmdStatus(dir) {
   const project = await loadProject(dir);
   if (!project.storyboard) throw new Error("No storyboard yet: run `loomshot plan` first.");
+  if (expireStaleLeases(project)) await saveStoryboard(dir, project.storyboard);
   const p = progress(project.storyboard);
   console.log(`${project.config.title}: ${p.done}/${p.total} clips done (${p.doneSeconds}/${p.totalSeconds}s), ${p.pending} pending, ${p.in_progress} in progress, ${p.failed} failed.`);
+  for (const surface of surfaceOrder(project)) {
+    const leased = project.storyboard.clips.filter((c) => c.status === "in_progress" && c.surface === surface).map((c) => c.id);
+    const produced = project.storyboard.clips.filter((c) => c.producedBy === surface).length;
+    console.log(`  surface ${surface}: ${isBlocked(project, surface) ? "BLOCKED" : "active"}, leasing ${leased.join(", ") || "nothing"}, produced ${produced} clip(s).`);
+  }
   const failed = project.storyboard.clips.filter((c) => c.status === "failed");
   for (const c of failed.slice(0, 10)) console.log(`  failed ${c.id}: ${c.error}`);
 }
@@ -131,7 +166,9 @@ export async function main(argv = process.argv.slice(2)) {
   switch (command) {
     case "init": return cmdInit(dir, flags);
     case "plan": return cmdPlan(dir);
-    case "next": return cmdNext(dir);
+    case "next": return cmdNext(dir, flags);
+    case "block": return cmdBlock(dir, positional[1], positional.slice(2).join(" ") || undefined);
+    case "unblock": return cmdBlock(dir, positional[1], undefined, true);
     case "submit": return cmdSubmit(dir, positional[1], positional[2]);
     case "fail": return cmdFail(dir, positional[1], positional[2]);
     case "status": return cmdStatus(dir);

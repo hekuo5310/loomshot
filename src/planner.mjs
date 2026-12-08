@@ -55,6 +55,9 @@ export function planStoryboard(config) {
         position: total ? cursor / total : 0,
         status: "pending", // pending -> in_progress -> done | failed
         attempts: 0,
+        surface: null, // which surface holds the lease while in_progress
+        leasedAt: null, // ISO time of the current lease (stale leases expire)
+        producedBy: null, // surface that actually produced the accepted clip
         file: null,
         firstFrame: index === 0 ? null : `frames/${clips[index - 1]?.id ?? ""}_last.png`,
         references: scene.references ?? config.references ?? [],
@@ -77,6 +80,7 @@ export function planStoryboard(config) {
       fps: config.fps,
     },
     totalDuration: cursor,
+    surfaceState: {}, // surfaceId -> { blocked, reason, at }
     clips,
   };
 }
