@@ -40,6 +40,7 @@ export function planStoryboard(config) {
   let cursor = 0;
   scenes.forEach((scene, sceneIndex) => {
     let remaining = scene.duration;
+    let sceneClipIndex = 0;
     while (remaining > 0) {
       const want = Math.min(config.clipDuration, remaining);
       const duration = config.snapDurations === false ? want : snapDuration(want, config.clipDurations);
@@ -61,10 +62,16 @@ export function planStoryboard(config) {
         file: null,
         firstFrame: index === 0 ? null : `frames/${clips[index - 1]?.id ?? ""}_last.png`,
         references: scene.references ?? config.references ?? [],
+        // Subtitles: scene.subtitles[i] is the cue for the i-th clip of
+        // the scene; scene.subtitle is one cue spanning the whole scene,
+        // carried on its first clip with subtitleDuration = scene length.
+        subtitle: scene.subtitles?.[sceneClipIndex] ?? (sceneClipIndex === 0 ? scene.subtitle ?? null : null),
+        subtitleDuration: scene.subtitles?.[sceneClipIndex] ? duration : sceneClipIndex === 0 && scene.subtitle ? scene.duration : duration,
         error: null,
       });
       cursor += duration;
       remaining -= duration;
+      sceneClipIndex += 1;
     }
   });
 

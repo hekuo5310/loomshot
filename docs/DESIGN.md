@@ -1,6 +1,6 @@
 # LoomShot 设计文档
 
-版本：0.1（2026-12-08）
+版本：0.3（2026-12-08）
 对应代码：`src/`（Node.js ≥ 20，零运行时依赖；外部依赖仅 ffmpeg/ffprobe）
 
 ## 1. 问题定义
@@ -22,7 +22,11 @@
 | `src/driver.mjs` | 任务协议：`nextTask` 产出自包含任务；`completeTask` 校验并归档片段、抽尾帧。 |
 | `src/ffmpeg.mjs` | 唯一调用 ffmpeg/ffprobe 的地方：探测、抽帧、归一化、拼接、混音。 |
 | `src/stitch.mjs` | 分章拼接策略：归一化分段 → 按章 stream copy → 章间合并 → 可选混音。 |
-| `src/cli.mjs` | 命令行入口：init / plan / next / submit / fail / status / stitch。 |
+| `src/qc.mjs` | QC：黑帧检测（blackdetect）+ 抽帧接触表 + 报告（v0.3）。 |
+| `src/subtitles.mjs` | 由分镜 cue 生成 SRT；拼接时封装软字幕或烧录（v0.3）。 |
+| `src/quota.mjs` | 多账号额度排期：逐日分配剩余片段并算完成日期（v0.3）。 |
+| `src/drivers/playwright.mjs` | 可选 Playwright 自动驱动：驱动已登录浏览器配置执行任务协议（v0.3）。 |
+| `src/cli.mjs` | 命令行入口：init / plan / next / submit / fail / status / stitch / qc / subtitles / schedule / auto / block / unblock。 |
 
 ## 3. 分镜规划
 
@@ -81,17 +85,35 @@ completeTask(clipId, file) → ffprobe 校验 → clips/ → 抽尾帧 → 状�
 - 各章再 stream copy 合并为成片。可选混音是唯一需要重编码音频的步骤（视频仍 copy）。
 - 好处：中间产物只有归一化分段是真编码；任何一章可单独重建；成片损坏风险与重做成本都按章隔离。1080p 10 小时成片约 45–90 GB，项目目录应放在大容量磁盘。
 
-## 8. 校验
+## 8. 校验与 QC（v0.3）
 
-`completeTask` 的硬校验：文件可被 ffprobe 解析；实际时长与计划时长的差 ≤ 1.5 秒容差。分辨率只记录不拦截（归一化阶段统一处理）。黑帧/冻结帧检测与抽帧接触表在路线图中。
+`completeTask` 的硬校验：文件可被 ffprobe 解析；实际时长与计划时长的差 ≤ 1.5 秒容差。分辨率只记录不拦截（归一化阶段统一处理）。
 
-## 9. 已知限制
+成片前 QC（`src/qc.mjs`，命令 `loomshot qc`）：对每段已完成片段跑 ffmpeg `blackdetect`（黑段 >1 秒或黑帧占比 >25% 即标记），并抽每段中点帧拼成接触表（每页最多 100 帧，`qc/contact_*.png`）供快速抽查一致性与坏帧。结果写入 `qc/report.json`；`--fail-flagged` 把标记段打回 failed 由 `next` 重新发放，只重做坏段。
+
+## 9. 字幕（v0.3）
+
+字幕不做转写，直接来自分镜计划，时间天然对齐：场景级 `subtitle` 生成一条覆盖整场的 cue，`subtitles[]` 逐段生成 cue。`src/subtitles.mjs` 生成 SRT；拼接时 `--subtitles` 以 mov_text 软字幕轨封装，`--burn-subtitles` 烧录进画面（需重编码视频）。
+
+## 10. 音频淡化（v0.3）
+
+归一化阶段可选 `--audio-fade <秒>`：每段首尾做 afade 淡入/淡出，相邻两段在拼接点形成淡出+淡入，听感等同交叉淡化并消除硬切爆音，成本只是每段一次滤镜，不改变分章 stream-copy 拼接结构。
+
+## 11. 额度排期（v0.3）
+
+`src/quota.mjs`（命令 `loomshot schedule`）：输入各账号的通道与每日片段额度（`config.accounts` 或 `--daily-web/--daily-antigravity`），按通道优先级逐日分配剩余片段，输出逐日排期表与预计完成日期，并存 `tasks/schedule.json`。阻塞中的通道自动跳过。
+
+## 12. Playwright 自动驱动（v0.3，可选）
+
+`src/drivers/playwright.mjs`（命令 `loomshot auto`）：在任务协议之上提供可选的浏览器机器人实现，使用账号持有人手动登录过的持久浏览器配置（profile 目录），逐段完成「领任务 → 网页生成下载 → submit」。Playwright 为可选依赖，不进 package.json，需使用者自行安装。约束与第 5 节一致：遇登录墙、验证码、额度墙抛 BlockedError，auto 循环随即把该通道标记 blocked 并停止，绝不绕过；Gemini UI 的选择器集中在 `DEFAULT_SELECTORS` 一处，UI 变更时改此一处。
+
+## 13. 已知限制
 
 - 生成速度与额度完全取决于 Gemini 账号档位，本工具不提供也不绕过任何额度。
 - 提示词与参考图的实际遵循度取决于当期模型；本工具保证的是流程与状态的正确性。
 - `snapDuration` 对非整除时长会向上取档，成片实际时长可能略长于目标（分场总时长校验仍按名义值）。
 
-## 10. 安全与合规
+## 14. 安全与合规
 
 - 工具只在本机文件系统与用户自己的浏览器会话上工作，不保存 Google 凭据。
 - 登录、验证码、付费确认永远由账号持有人完成；driver 遇到这些只会上报并暂停。

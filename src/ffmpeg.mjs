@@ -74,16 +74,38 @@ export function resolutionSize(resolution, aspect) {
  * (scale + pad), fixed fps, H.264 + AAC, 48 kHz stereo. Silent clips
  * get a silent track so the concat demuxer never sees mixed layouts.
  */
-export async function normalizeClip(input, output, { width, height, fps }) {
+export async function normalizeClip(input, output, { width, height, fps, audioFadeSeconds = 0 }) {
   const info = await probe(input);
   const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,fps=${fps},setsar=1,format=yuv420p`;
   const args = ["-i", input];
   if (!info.hasAudio) args.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
   args.push("-vf", vf, "-c:v", "libx264", "-preset", "medium", "-crf", "18");
-  if (info.hasAudio) args.push("-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2");
+  // Edge fades make the join between two clips sound like a crossfade
+  // (fade-out of the previous clip + fade-in of the next) and remove
+  // clicks from hard audio cuts. Applied only when requested.
+  const fade = audioFadeSeconds > 0 && info.duration > audioFadeSeconds * 2
+    ? ["-af", `afade=t=in:st=0:d=${audioFadeSeconds},afade=t=out:st=${(info.duration - audioFadeSeconds).toFixed(3)}:d=${audioFadeSeconds}`]
+    : [];
+  if (info.hasAudio) args.push(...fade, "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2");
   else args.push("-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "160k", "-shortest");
   args.push(output);
   await ffmpeg(args);
+}
+
+/** Mux an SRT file into the film as a soft (mov_text) subtitle track. */
+export async function muxSubtitles(input, srtFile, output, { language = "und", title = "LoomShot subtitles" } = {}) {
+  await ffmpeg([
+    "-i", input, "-i", srtFile,
+    "-map", "0", "-map", "1:0", "-c", "copy", "-c:s", "mov_text",
+    "-metadata:s:s:0", `language=${language}`, "-metadata:s:s:0", `title=${title}`,
+    output,
+  ]);
+}
+
+/** Burn an SRT file into the picture (re-encodes video). */
+export async function burnSubtitles(input, srtFile, output) {
+  const escaped = srtFile.replaceAll("\\", "\\\\").replaceAll(":", "\\:").replaceAll("'", "\\'");
+  await ffmpeg(["-i", input, "-vf", `subtitles='${escaped}'`, "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-c:a", "copy", output]);
 }
 
 /** Concatenate same-format files with the concat demuxer (stream copy). */

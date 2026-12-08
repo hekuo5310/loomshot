@@ -100,14 +100,34 @@ node src/cli.mjs stitch ./projects/lighthouse --music ./bgm.mp3
 npm test   # 单元测试 + 端到端集成测试（本地模拟生成 -> 拼接 -> 校验成片）
 ```
 
+## 全部功能（v0.3）
+
+```bash
+# 质检：黑帧检测 + 每段抽帧接触表（qc/contact_*.png），--fail-flagged 把坏段打回重生
+node src/cli.mjs qc ./projects/lighthouse --fail-flagged
+
+# 字幕：scenes 里给场景写 subtitle（整场一条）或 subtitles（逐段），拼接时自动生成 SRT
+node src/cli.mjs stitch ./projects/lighthouse --subtitles        # 软字幕（mov_text 轨）
+node src/cli.mjs stitch ./projects/lighthouse --burn-subtitles   # 硬字幕（烧录进画面）
+node src/cli.mjs subtitles ./projects/lighthouse                 # 只导出 SRT
+
+# 拼接处音频淡化（淡出+淡入，听感等同交叉淡化，消除拼接爆音）
+node src/cli.mjs stitch ./projects/lighthouse --audio-fade 0.3
+
+# 多账号额度排期：按各账号每日额度（网页版优先）排出逐日生成表与完成日期
+node src/cli.mjs schedule ./projects/lighthouse --daily-web 100 --daily-antigravity 50
+
+# 可选全自动：Playwright 驱动已登录的浏览器配置逐段生成（需自行安装 playwright；
+# 遇登录/验证码/额度墙立即停下并标记阻塞，绝不绕过）
+npm i -D playwright && npx playwright install chromium
+node src/cli.mjs auto ./projects/lighthouse --profile ~/.loomshot-profile --max 20
+```
+
 ## 路线图
 
 - [x] v0.1 分镜规划、任务协议驱动、校验提交、分章拼接、音乐/旁白混音
 - [x] v0.2 双通道调度：Gemini 网页版（优先）+ Antigravity 并行租约、阻塞接管、租约过期回收
-- [ ] QC 接触表（每段抽帧拼图供快速抽查）与黑帧自动检测
-- [ ] 字幕轨（按分镜旁白文本生成 SRT 并烧录/封装）
-- [ ] Playwright 驱动（在 UI 稳定性可接受时作为可选 driver）
-- [ ] 多账号额度排期表
+- [x] v0.3 QC 接触表与黑帧检测、字幕轨（SRT 生成/封装/烧录）、拼接音频淡化、多账号额度排期、可选 Playwright 自动驱动
 
 ## 许可证
 

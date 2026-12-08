@@ -15,10 +15,11 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { planChapters } from "./planner.mjs";
-import { normalizeClip, concatFiles, mixAudio, resolutionSize, probe } from "./ffmpeg.mjs";
+import { normalizeClip, concatFiles, mixAudio, muxSubtitles, burnSubtitles, resolutionSize, probe } from "./ffmpeg.mjs";
 import { progress } from "./manifest.mjs";
+import { writeSrt } from "./subtitles.mjs";
 
-export async function stitch(project, { music, narration, musicVolume, force = false } = {}) {
+export async function stitch(project, { music, narration, musicVolume, force = false, audioFadeSeconds = 0, subtitles = null } = {}) {
   const { dir, config, storyboard } = project;
   const p = progress(storyboard);
   if (p.done !== p.total) {
@@ -32,7 +33,7 @@ export async function stitch(project, { music, narration, musicVolume, force = f
   for (const clip of storyboard.clips) {
     const seg = path.join(segDir, `${clip.id}.mp4`);
     if (!force && (await exists(seg))) continue;
-    await normalizeClip(path.join(dir, clip.file), seg, { width, height, fps: config.fps });
+    await normalizeClip(path.join(dir, clip.file), seg, { width, height, fps: config.fps, audioFadeSeconds });
   }
 
   // 2. Concatenate per chapter (stream copy).
@@ -64,8 +65,22 @@ export async function stitch(project, { music, narration, musicVolume, force = f
     await mixAudio(filmPath, finalPath, { music, narration, musicVolume });
   }
 
+  // 5. Optional subtitles, generated from the storyboard's own cues.
+  let subtitleFile = null;
+  if (subtitles) {
+    const srtPath = path.join(dir, "out", `${config.slug ?? "film"}.srt`);
+    const cues = await writeSrt(storyboard, srtPath);
+    subtitleFile = srtPath;
+    if (cues.length) {
+      const subtitled = path.join(dir, "out", `${config.slug ?? "film"}${subtitles === "burn" ? "_burned" : "_sub"}.mp4`);
+      if (subtitles === "burn") await burnSubtitles(finalPath, srtPath, subtitled);
+      else await muxSubtitles(finalPath, srtPath, subtitled);
+      finalPath = subtitled;
+    }
+  }
+
   const info = await probe(finalPath);
-  return { finalPath, chapters: chapterFiles.length, duration: info.duration, width: info.width, height: info.height };
+  return { finalPath, chapters: chapterFiles.length, duration: info.duration, width: info.width, height: info.height, subtitleFile };
 }
 
 async function exists(file) {

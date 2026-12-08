@@ -27,6 +27,10 @@ import { initProject, loadProject, saveStoryboard, progress, getClip } from "./m
 import { planStoryboard, planChapters } from "./planner.mjs";
 import { nextTask, completeTask, failTask, blockSurface, unblockSurface, surfaceOrder, isBlocked, expireStaleLeases } from "./driver.mjs";
 import { stitch } from "./stitch.mjs";
+import { runQc } from "./qc.mjs";
+import { writeSrt } from "./subtitles.mjs";
+import { accountsFromConfig, buildSchedule } from "./quota.mjs";
+import { writeJson } from "./manifest.mjs";
 
 export function parseDuration(value) {
   const m = /^(\d+(?:\.\d+)?)(s|m|h)?$/.exec(String(value).trim());
@@ -70,6 +74,7 @@ async function cmdInit(dir, flags) {
     // restricts the project to a single surface.
     surfaces: flags.surfaces ? flags.surfaces.split(",").map((s) => s.trim()) : ["gemini-web", "antigravity"],
     leaseMinutes: Number(flags["lease-minutes"] ?? 30),
+    accounts: [], // [{ id, surface, dailyClips }] — used by `loomshot schedule`; edit loomshot.json to fill in
   };
   await initProject(dir, config);
   const storyboard = planStoryboard(config);
@@ -151,13 +156,76 @@ async function cmdStitch(dir, flags) {
     narration: flags.narration ? path.resolve(flags.narration) : undefined,
     musicVolume: flags["music-volume"] ? Number(flags["music-volume"]) : undefined,
     force: Boolean(flags.force),
+    audioFadeSeconds: flags["audio-fade"] ? Number(flags["audio-fade"]) : 0,
+    subtitles: flags["burn-subtitles"] ? "burn" : flags.subtitles ? "mux" : null,
   });
   console.log(`Film written: ${result.finalPath}`);
   console.log(`Duration ${result.duration.toFixed(1)}s, ${result.width}x${result.height}, ${result.chapters} chapter(s).`);
+  if (result.subtitleFile) console.log(`Subtitles: ${result.subtitleFile}`);
+}
+
+async function cmdQc(dir, flags) {
+  const project = await loadProject(dir);
+  if (!project.storyboard) throw new Error("No storyboard yet: run `loomshot plan` first.");
+  const report = await runQc(project, { failFlagged: Boolean(flags["fail-flagged"]) });
+  console.log(`QC: checked ${report.clipsChecked} clip(s), flagged ${report.flagged.length}.`);
+  for (const f of report.flagged) console.log(`  flagged ${f.clipId}: ${f.reason}`);
+  console.log(`Contact sheets: ${report.sheets.join(", ") || "none"} (in qc/), full report: qc/report.json`);
+  if (flags["fail-flagged"] && report.flagged.length) console.log("Flagged clips were marked failed and will be re-issued by `loomshot next`.");
+}
+
+async function cmdSubtitles(dir) {
+  const project = await loadProject(dir);
+  if (!project.storyboard) throw new Error("No storyboard yet: run `loomshot plan` first.");
+  const out = path.join(dir, "out", `${project.config.slug ?? "film"}.srt`);
+  await (await import("node:fs/promises")).mkdir(path.join(dir, "out"), { recursive: true });
+  const cues = await writeSrt(project.storyboard, out);
+  console.log(`Wrote ${cues.length} cue(s) to ${out}`);
+}
+
+async function cmdSchedule(dir, flags) {
+  const project = await loadProject(dir);
+  if (!project.storyboard) throw new Error("No storyboard yet: run `loomshot plan` first.");
+  const accounts = accountsFromConfig(project, {
+    dailyWeb: flags["daily-web"] ? Number(flags["daily-web"]) : undefined,
+    dailyAntigravity: flags["daily-antigravity"] ? Number(flags["daily-antigravity"]) : undefined,
+  });
+  const schedule = buildSchedule(project, accounts, {
+    startDate: flags.from ? new Date(`${flags.from}T00:00:00`) : new Date(),
+  });
+  for (const day of schedule.days) {
+    console.log(`${day.date}: ${day.assignments.map((a) => `${a.account} (${a.surface}) x${a.clips}`).join(", ")} = ${day.total} clip(s)`);
+  }
+  console.log(`Total: ${schedule.totalDays} day(s), finish ${schedule.finishDate}.`);
+  await writeJson(path.join(dir, "tasks", "schedule.json"), schedule);
+}
+
+async function cmdAuto(dir, flags) {
+  const project = await loadProject(dir);
+  if (!project.storyboard) throw new Error("No storyboard yet: run `loomshot plan` first.");
+  const { PlaywrightSurface, runAuto } = await import("./drivers/playwright.mjs");
+  const surface = flags.surface ?? "gemini-web";
+  const driver = new PlaywrightSurface({
+    profileDir: flags.profile ? path.resolve(flags.profile) : path.join(dir, ".browser-profile"),
+    headless: Boolean(flags.headless),
+  });
+  try {
+    const result = await runAuto(project, {
+      surface,
+      maxClips: flags.max ? Number(flags.max) : Infinity,
+      driver,
+    });
+    console.log(`Auto run finished: ${result.completed} clip(s) completed, stopped: ${result.stopped}${result.reason ? ` (${result.reason})` : ""}.`);
+  } finally {
+    await driver.close();
+  }
 }
 
 const USAGE = `LoomShot — weave Gemini-generated shots into long-form video.
-Usage: loomshot <init|plan|next|submit|fail|status|stitch> <project-dir> [args]`;
+Usage: loomshot <init|plan|next|submit|fail|status|stitch|qc|subtitles|schedule|auto|block|unblock> <project-dir> [args]
+  stitch flags: --music f --narration f --audio-fade 0.3 --subtitles (mux) --burn-subtitles --force
+  qc flags: --fail-flagged        schedule flags: --daily-web N --daily-antigravity N [--from YYYY-MM-DD]
+  auto flags: --surface s --max N --profile dir [--headless]  (optional Playwright driver)`;
 
 export async function main(argv = process.argv.slice(2)) {
   const [command, ...rest] = argv;
@@ -173,6 +241,10 @@ export async function main(argv = process.argv.slice(2)) {
     case "fail": return cmdFail(dir, positional[1], positional[2]);
     case "status": return cmdStatus(dir);
     case "stitch": return cmdStitch(dir, flags);
+    case "qc": return cmdQc(dir, flags);
+    case "subtitles": return cmdSubtitles(dir);
+    case "schedule": return cmdSchedule(dir, flags);
+    case "auto": return cmdAuto(dir, flags);
     default:
       console.log(USAGE);
       if (command && command !== "help") process.exitCode = 1;
