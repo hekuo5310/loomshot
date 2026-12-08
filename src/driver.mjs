@@ -52,6 +52,12 @@ import { nextPendingClip, getClip, markClip, saveStoryboard, writeJson } from ".
 
 export const SURFACES = [
   { id: "gemini-web", label: "Gemini web app (gemini.google.com)" },
+  // Google Flow (Veo 3.1): the surface with true frame-level
+  // continuity — Frames to Video takes a start frame, and Scene
+  // Builder's Extend continues from a clip's final second, so chained
+  // clips join seamlessly. The web app's video tool takes no image
+  // input at all (verified 2026-12-08).
+  { id: "flow", label: "Google Flow (labs.google, Veo 3.1)" },
   { id: "antigravity", label: "Google Antigravity agent" },
 ];
 export const DEFAULT_SURFACE_ORDER = SURFACES.map((s) => s.id);
@@ -96,6 +102,16 @@ const SURFACE_STEPS = {
     "Paste `prompt` verbatim and select the aspect ratio / duration from `settings`.",
     "Generate, wait for completion, and download the resulting video.",
     `Save the download as inbox/${task.saveAs} (or run: loomshot submit ${task.clipId} <downloaded-file>).`,
+  ],
+  flow: (task) => [
+    "Open the film's project in Google Flow (labs.google → Flow), signed in as the account holder.",
+    task.attach.firstFrame
+      ? "Seamless join: in the Scene Builder, select the previous clip and use Extend with `prompt` — Flow continues from its final second, frame-aligned. (Alternative: Video → Frames, set the attached image as the start frame.)"
+      : "Generate the first clip with Video → Text to Video (Veo 3.1), then add it to a Scene in the Scene Builder; later clips join it with Extend.",
+    "Paste `prompt` verbatim; model Veo 3.1, aspect from `settings`, clip length closest to `settings.durationSeconds`.",
+    "Download THIS clip's MP4 on its own (each scene clip downloads separately), not the whole scene.",
+    `Save the download as inbox/${task.saveAs} (or run: loomshot submit ${task.clipId} <downloaded-file>).`,
+    "If Flow shows a sign-in, verification, or credit/quota wall, STOP and report it; never work around it.",
   ],
   antigravity: (task) => [
     "In Google Antigravity, start a new agent task in this project directory.",

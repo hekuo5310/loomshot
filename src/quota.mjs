@@ -21,10 +21,11 @@
 import { surfaceOrder, isBlocked } from "./driver.mjs";
 import { progress } from "./manifest.mjs";
 
-export function accountsFromConfig(project, { dailyWeb, dailyAntigravity } = {}) {
+export function accountsFromConfig(project, { dailyWeb, dailyAntigravity, dailyFlow } = {}) {
   if (project.config.accounts?.length) return project.config.accounts;
   const accounts = [];
   if (dailyWeb) accounts.push({ id: "web-1", surface: "gemini-web", dailyClips: dailyWeb });
+  if (dailyFlow) accounts.push({ id: "flow-1", surface: "flow", dailyClips: dailyFlow });
   if (dailyAntigravity) accounts.push({ id: "antigravity-1", surface: "antigravity", dailyClips: dailyAntigravity });
   return accounts;
 }

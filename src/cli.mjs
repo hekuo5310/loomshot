@@ -76,7 +76,7 @@ async function cmdInit(dir, flags) {
     // preferred; Antigravity works in parallel and takes over when
     // the web surface is busy or blocked. --surfaces antigravity
     // restricts the project to a single surface.
-    surfaces: flags.surfaces ? flags.surfaces.split(",").map((s) => s.trim()) : ["gemini-web", "antigravity"],
+    surfaces: flags.surfaces ? flags.surfaces.split(",").map((s) => s.trim()) : ["gemini-web", "flow", "antigravity"],
     leaseMinutes: Number(flags["lease-minutes"] ?? 30),
     accounts: [], // [{ id, surface, dailyClips }] — used by `loomshot schedule`; edit loomshot.json to fill in
   };
@@ -192,6 +192,7 @@ async function cmdSchedule(dir, flags) {
   if (!project.storyboard) throw new Error("No storyboard yet: run `loomshot plan` first.");
   const accounts = accountsFromConfig(project, {
     dailyWeb: flags["daily-web"] ? Number(flags["daily-web"]) : undefined,
+    dailyFlow: flags["daily-flow"] ? Number(flags["daily-flow"]) : undefined,
     dailyAntigravity: flags["daily-antigravity"] ? Number(flags["daily-antigravity"]) : undefined,
   });
   const schedule = buildSchedule(project, accounts, {
@@ -228,7 +229,7 @@ async function cmdAuto(dir, flags) {
 const USAGE = `LoomShot — weave Gemini-generated shots into long-form video.
 Usage: loomshot <init|plan|next|submit|fail|status|stitch|qc|subtitles|schedule|auto|block|unblock> <project-dir> [args]
   stitch flags: --music f --narration f --audio-fade 0.3 --subtitles (mux) --burn-subtitles --force
-  qc flags: --fail-flagged        schedule flags: --daily-web N --daily-antigravity N [--from YYYY-MM-DD]
+  qc flags: --fail-flagged        schedule flags: --daily-web N --daily-flow N --daily-antigravity N [--from YYYY-MM-DD]
   auto flags: --surface s --max N --profile dir [--headless]  (optional Playwright driver)`;
 
 export async function main(argv = process.argv.slice(2)) {

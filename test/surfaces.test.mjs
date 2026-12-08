@@ -82,6 +82,32 @@ test("a stale lease expires and the clip is offered again", async () => {
   assert.equal(fresh.storyboard.clips[0].attempts, 2);
 });
 
+test("flow surface: seamless Extend steps, ordered between web and Antigravity", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "loomshot-flow-"));
+  const config = {
+    title: "flow", slug: "flow", prompt: "a lighthouse",
+    duration: 24, clipDuration: 8, clipDurations: [8], snapDurations: true,
+    aspect: "16:9", resolution: "720p", fps: 24, chapterSeconds: 600,
+    style: "", negativePrompt: "", references: [],
+    surfaces: ["gemini-web", "flow", "antigravity"], leaseMinutes: 30,
+  };
+  await initProject(dir, config);
+  await saveStoryboard(dir, planStoryboard(config));
+  const project = await loadProject(dir);
+
+  // Web idle -> flow defers to web, like Antigravity does.
+  const deferred = await nextTask(project, { surface: "flow" });
+  assert.equal(deferred.deferred, true);
+  assert.equal(deferred.waitingFor, "gemini-web");
+
+  // Web busy -> flow takes the next clip with Extend instructions.
+  await nextTask(project, { surface: "gemini-web" });
+  const flowTask = await nextTask(project, { surface: "flow" });
+  assert.equal(flowTask.clipId, "clip_0002");
+  assert.match(flowTask.steps.join(" "), /Extend/);
+  assert.match(flowTask.steps.join(" "), /Flow/);
+});
+
 test("an unknown surface is rejected", async () => {
   const project = await makeProject();
   await assert.rejects(() => nextTask(project, { surface: "runway" }), /not enabled/);
